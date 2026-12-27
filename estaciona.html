@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estacione aqui — Estacionamento Fácil</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#EAF2FB;color:#0B3D91;padding:16px}
+.card{max-width:480px;margin:24px auto;background:#fff;border-radius:24px;padding:24px;box-shadow:0 8px 30px rgba(11,61,145,.15)}
+.top{background:#0B3D91;color:#fff;border-radius:18px;padding:20px;margin:-8px -8px 18px}
+.top small{letter-spacing:.08em;font-weight:700;color:#BFD9FF}.top h1{margin:6px 0 0;font-size:26px}
+.top p{margin:6px 0 0;color:#D6E6FA;font-size:14px}
+label{display:block;font-weight:700;font-size:14px;margin:14px 0 6px}
+input,select{width:100%;padding:14px;border:2px solid #D6E6FA;border-radius:14px;font-size:17px;color:#12233F;background:#fff}
+input:focus,select:focus{outline:none;border-color:#0B63E5}
+.placa-input{text-transform:uppercase;font-weight:800;letter-spacing:.06em;font-size:22px;text-align:center}
+button{width:100%;padding:16px;border:0;border-radius:999px;background:#0B63E5;color:#fff;font-size:17px;font-weight:800;margin-top:20px;cursor:pointer;min-height:56px}
+button:disabled{background:#9DB9DE;cursor:default}
+.botao-link{display:block;text-align:center;width:100%;padding:16px;border-radius:999px;background:#159947;color:#fff;font-size:16px;font-weight:800;margin-top:16px;text-decoration:none}
+.aviso{border-radius:14px;padding:14px;font-size:15px;font-weight:600;margin:14px 0}
+.aviso.erro{background:#FDECEC;color:#B3261E}
+.aviso.lotado{background:#FFF3E0;color:#9A5B00}
+.aviso.ok{background:#E6F4EA;color:#137333}
+.sub{text-align:center;color:#5B6B82;font-size:14px}
+.preco{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid #EAF2FB;font-size:15px}
+.preco span{color:#5B6B82}.preco b{text-align:right}
+.placa{font-size:38px;font-weight:800;letter-spacing:.04em;text-align:center;background:#EAF2FB;border:2px solid #0B63E5;border-radius:16px;padding:14px;margin:14px 0}
+.linha{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid #EAF2FB}
+.linha span{color:#5B6B82}.linha b{text-align:right}
+.valor{font-size:34px;font-weight:800;color:#0B63E5;text-align:center;margin:18px 0 4px}
+.selo{display:inline-block;background:#159947;color:#fff;font-weight:700;border-radius:999px;padding:6px 14px}
+.centro{text-align:center}
+.qr{margin:20px auto 6px;width:min(280px,80vw);background:#fff;border:2px solid #EAF2FB;border-radius:18px;padding:14px}
+.qr svg{display:block;width:100%;height:auto}
+.qr-titulo{text-align:center;font-weight:800;font-size:17px;margin-top:18px}
+.codigo{text-align:center;color:#5B6B82;font-size:11px;word-break:break-all;margin-top:6px}
+</style></head><body>
+<div class="card">
+ <div class="top"><small>ESTACIONAMENTO FÁCIL</small><h1 id="nome">Estacione aqui</h1>
+ <p id="subtitulo">Escaneou, estacionou: informe seus dados e pronto.</p></div>
+ <div id="conteudo"><p class="sub">Carregando…</p></div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script>
+firebase.initializeApp({apiKey:"AIzaSyAEWW00DLoHW7nacl6I0dPUdAiAimH5PXk",authDomain:"estacionamento-facil-d8b51.firebaseapp.com",projectId:"estacionamento-facil-d8b51",storageBucket:"estacionamento-facil-d8b51.firebasestorage.app",messagingSenderId:"725548088340",appId:"1:725548088340:android:6a22b2170c731298fdbb01"});
+const db=firebase.firestore();
+const estId=new URLSearchParams(location.search).get("e");
+const el=document.getElementById("conteudo");
+const moeda=v=>(Number(v)||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const dataHora=d=>d.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+const esc=s=>String(s==null?"":s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+const TIPOS={carro:"Carro",moto:"Moto",caminhonete:"Caminhonete",van:"Caminhão-van"};
+let pub=null;       // vitrine pública do estacionamento
+let ticket=null;    // ticket criado (sucesso)
+let entradaLocal=null;
+
+function tempo(min){if(min<60)return min+" min";const dias=Math.floor(min/1440),h=Math.floor(min%1440/60),m=min%60;return dias>0?dias+" dia"+(dias>1?"s":"")+" e "+h+"h":h+"h"+String(m).padStart(2,"0")}
+// Mesma regra do app: tolerância -> 1ª hora + frações -> pernoite -> teto diária.
+function calcular(entrada,agora,p){
+ const min=Math.max(0,Math.floor((agora-entrada)/60000));
+ if(min<=p.toleranciaMin)return{valor:0,min,detalhe:"Dentro da tolerância de "+p.toleranciaMin+" min"};
+ const mesmoDia=entrada.toDateString()===agora.toDateString();
+ if(p.pernoite>0&&!mesmoDia&&min<1440)return{valor:p.pernoite,min,detalhe:"Pernoite "+moeda(p.pernoite)};
+ let valor=p.primeiraHora,det="1ª hora "+moeda(p.primeiraHora);
+ const rest=min-60;
+ if(rest>0){const f=Math.ceil(rest/Math.max(1,p.fracaoMin));valor+=f*p.fracaoValor;det+=" + "+f+" fraç"+(f===1?"ão":"ões")+" de "+p.fracaoMin+" min "+moeda(f*p.fracaoValor)}
+ if(p.diaria>0){const teto=p.diaria*Math.max(1,Math.ceil(min/1440));if(valor>teto){det+=" → teto da diária "+moeda(teto);valor=teto}}
+ return{valor,min,detalhe:det};
+}
+function totalVagas(){return (pub.totalVagasCarro||0)+(pub.totalVagasMoto||0)}
+function lotado(){const t=totalVagas();return t>0&&(pub.vagasOcupadas||0)>=t}
+
+function mostrarFormulario(erro){
+ const precos=pub.precos||{};
+ const linhasPreco=Object.keys(TIPOS).filter(t=>precos[t]&&precos[t].primeiraHora>0)
+  .map(t=>'<div class="preco"><span>'+TIPOS[t]+' — 1ª hora</span><b>'+moeda(precos[t].primeiraHora)+'</b></div>').join("");
+ const t=totalVagas(),livres=t>0?Math.max(0,t-(pub.vagasOcupadas||0)):null;
+ el.innerHTML=
+  (erro?'<div class="aviso erro">'+esc(erro)+'</div>':"")
+  +(lotado()?'<div class="aviso lotado">Pátio lotado no momento. Fale com o estacionamento.</div>'
+    :(livres!=null?'<p class="sub">'+livres+(livres===1?" vaga livre":" vagas livres")+'</p>':""))
+  +linhasPreco
+  +'<form id="form">'
+  +'<label for="placa">Placa do veículo *</label>'
+  +'<input id="placa" class="placa-input" placeholder="ABC1D23" maxlength="8" autocomplete="off" required>'
+  +'<label for="tipo">Tipo do veículo</label>'
+  +'<select id="tipo">'+Object.keys(TIPOS).map(t=>'<option value="'+t+'">'+TIPOS[t]+'</option>').join("")+'</select>'
+  +'<label for="modelo">Modelo *</label>'
+  +'<input id="modelo" placeholder="Ex.: Onix, Gol, CG 160" maxlength="60" required>'
+  +'<label for="cor">Cor *</label>'
+  +'<input id="cor" placeholder="Ex.: prata" maxlength="60" required>'
+  +'<label for="whatsapp">Seu WhatsApp (com DDD) *</label>'
+  +'<input id="whatsapp" type="tel" inputmode="tel" placeholder="(11) 99999-9999" maxlength="20" required>'
+  +'<button id="botao" type="submit"'+(lotado()?" disabled":"")+'>Estacionar agora</button>'
+  +'</form>'
+  +'<p class="sub">Ao estacionar, você recebe seu ticket com o QR Code da saída.</p>';
+ document.getElementById("form").addEventListener("submit",estacionar);
+}
+
+function mostrarTicket(){
+ const entrada=entradaLocal||new Date();
+ const r=calcular(entrada,new Date(),ticket.precos||{});
+ const veiculo=[ticket.modelo,ticket.cor].filter(Boolean).join(" · ");
+ let qr="";
+ try{
+  const q=qrcode(0,"M");q.addData(ticket.id);q.make();
+  qr='<div class="qr-titulo">Mostre este QR Code na saída</div>'
+   +'<div class="qr">'+q.createSvgTag({cellSize:8,margin:8,scalable:true})+'</div>'
+   +'<p class="sub">O estacionamento escaneia e dá baixa na hora.</p>';
+ }catch(e){}
+ el.innerHTML='<div class="aviso ok">Pronto, você estacionou! Guarde esta tela.</div>'
+  +'<div class="centro"><span class="selo">Estacionado</span></div>'
+  +'<div class="placa">'+esc(ticket.placa)+'</div>'
+  +(veiculo?'<div class="linha"><span>Veículo</span><b>'+esc(veiculo)+'</b></div>':"")
+  +'<div class="linha"><span>Entrada</span><b>'+dataHora(entrada)+'</b></div>'
+  +'<div class="linha"><span>Tempo estacionado</span><b>'+tempo(r.min)+'</b></div>'
+  +'<div class="valor">'+moeda(r.valor)+'</div>'
+  +'<p class="sub">'+esc(r.detalhe)+'<br>Valor atualizando a cada minuto.</p>'
+  +qr
+  +'<a class="botao-link" href="ticket.html?t='+encodeURIComponent(ticket.id)+'">Abrir meu ticket</a>'
+  +'<p class="codigo">Código do ticket: '+esc(ticket.id)+'</p>';
+}
+
+async function estacionar(ev){
+ ev.preventDefault();
+ const placa=document.getElementById("placa").value.toUpperCase().replace(/[^A-Z0-9]/g,"");
+ const tipo=document.getElementById("tipo").value;
+ const modelo=document.getElementById("modelo").value.trim();
+ const cor=document.getElementById("cor").value.trim();
+ let whatsapp=document.getElementById("whatsapp").value.replace(/\D/g,"");
+ if(whatsapp.startsWith("55")&&whatsapp.length>11)whatsapp=whatsapp.slice(2);
+ if(!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa))
+  return mostrarFormulario("Placa inválida. Ex.: ABC1D23 ou ABC-1234.");
+ if(!modelo||!cor)return mostrarFormulario("Informe o modelo e a cor do veículo.");
+ if(whatsapp.length<10||whatsapp.length>11)
+  return mostrarFormulario("WhatsApp inválido. Informe com DDD, ex.: (11) 99999-9999.");
+ const botao=document.getElementById("botao");
+ botao.disabled=true;botao.textContent="Estacionando…";
+ const precos=(pub.precos&&pub.precos[tipo])||{toleranciaMin:10,primeiraHora:12,fracaoMin:30,fracaoValor:4,diaria:40,pernoite:null};
+ const permanenciaRef=db.collection("usuarios").doc(estId).collection("permanencias").doc();
+ const ticketId=estId+"_"+permanenciaRef.id;
+ const travaRef=db.collection("patioPublico").doc(estId+"_"+placa);
+ const publicoRef=db.collection("publicoEstacionamento").doc(estId);
+ const agora=firebase.firestore.FieldValue.serverTimestamp();
+ try{
+  await db.runTransaction(async tx=>{
+   const pubSnap=await tx.get(publicoRef);
+   const travaSnap=await tx.get(travaRef);
+   if(!pubSnap.exists)throw new Error("nao-ativado");
+   const dados=pubSnap.data();
+   const total=(dados.totalVagasCarro||0)+(dados.totalVagasMoto||0);
+   if(total>0&&(dados.vagasOcupadas||0)>=total)throw new Error("lotado");
+   if(travaSnap.exists)throw new Error("ja-dentro:"+travaSnap.data().permanenciaId);
+   tx.update(publicoRef,{vagasOcupadas:(dados.vagasOcupadas||0)+1,atualizadoEm:agora});
+   tx.set(travaRef,{estacionamentoId:estId,placa:placa,permanenciaId:permanenciaRef.id,
+    entradaEm:agora,origem:"autoatendimento"});
+   tx.set(permanenciaRef,{
+    placa:placa,marca:"",modelo:modelo,cor:cor,tipo:tipo,ano:null,fotoVeiculo:null,
+    clienteId:null,clienteNome:"",telefone:whatsapp,mensalistaId:null,vaga:null,
+    entradaEm:agora,saidaEm:null,status:"no-patio",valorCalculado:0,desconto:0,
+    valorFinal:0,detalheCalculo:"",formaPagamento:null,observacoes:"",
+    criadoPorUid:"",criadoPorNome:"Autoatendimento (QR do caixa)",
+    saidaPorUid:null,saidaPorNome:null,ticketNumero:0,ticketPublicoId:ticketId,
+    origem:"autoatendimento",ticketEntradaEnviado:null,reciboSaidaEnviado:null,
+    atualizadoEm:agora});
+   tx.set(db.collection("tickets").doc(ticketId),{
+    estacionamentoId:estId,permanenciaId:permanenciaRef.id,
+    nomeEstacionamento:pub.nomeEstacionamento||"",placa:placa,marca:"",
+    modelo:modelo,cor:cor,tipo:tipo,ticketNumero:0,ticketPublicoId:ticketId,
+    origem:"autoatendimento",entradaEm:agora,saidaEm:null,status:"estacionado",
+    mensalistaEmDia:false,valorFinal:null,detalheCalculo:"",precos:precos,
+    atualizadoEm:agora});
+  });
+  entradaLocal=new Date();
+  ticket={id:ticketId,placa:placa,modelo:modelo,cor:cor,precos:precos};
+  mostrarTicket();
+  setInterval(()=>{if(ticket)mostrarTicket()},30000);
+ }catch(e){
+  const msg=String(e&&e.message||"");
+  if(msg.startsWith("ja-dentro:")){
+   const permId=msg.slice("ja-dentro:".length);
+   el.innerHTML='<div class="aviso lotado">Esse veículo já está estacionado aqui.</div>'
+    +'<a class="botao-link" href="ticket.html?t='+encodeURIComponent(estId+"_"+permId)+'">Ver meu ticket</a>'
+    +'<p class="sub">Se não foi você, fale com o estacionamento.</p>';
+  }else if(msg==="lotado"){
+   pub.vagasOcupadas=totalVagas();mostrarFormulario();
+  }else if(msg==="nao-ativado"){
+   el.innerHTML='<p class="sub">Este QR ainda não foi ativado. Fale com o estacionamento.</p>';
+  }else{
+   mostrarFormulario("Não consegui registrar. Confira a internet e tente de novo.");
+  }
+ }
+}
+
+if(!estId){
+ el.innerHTML='<p class="sub">Link incompleto. Escaneie o QR Code do caixa de novo.</p>';
+}else{
+ db.collection("publicoEstacionamento").doc(estId).get().then(s=>{
+  if(!s.exists){
+   el.innerHTML='<p class="sub">Este QR ainda não foi ativado. Peça pro estacionamento '+
+    'abrir o app na tela “QR do caixa” uma vez.</p>';
+   return;
+  }
+  pub=s.data();
+  document.getElementById("nome").textContent=pub.nomeEstacionamento||"Estacione aqui";
+  mostrarFormulario();
+ }).catch(()=>{
+  el.innerHTML='<p class="sub">Não consegui carregar. Confira a internet e recarregue.</p>';
+ });
+}
+</script></body></html>
