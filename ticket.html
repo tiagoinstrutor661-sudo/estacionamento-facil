@@ -14,6 +14,10 @@
 .sub{text-align:center;color:#5B6B82;font-size:14px}
 .selo{display:inline-block;background:#159947;color:#fff;font-weight:700;border-radius:999px;padding:6px 14px}
 .selo.saiu{background:#5B6B82}.centro{text-align:center}
+.qr{margin:20px auto 6px;width:min(280px,80vw);background:#fff;border:2px solid #EAF2FB;border-radius:18px;padding:14px}
+.qr svg{display:block;width:100%;height:auto}
+.qr-titulo{text-align:center;font-weight:800;font-size:17px;margin-top:18px}
+.codigo{text-align:center;color:#5B6B82;font-size:11px;word-break:break-all;margin-top:6px}
 </style></head><body>
 <div class="card">
  <div class="top"><small>ESTACIONAMENTO FÁCIL</small><h1 id="nome">Ticket</h1></div>
@@ -21,6 +25,7 @@
 </div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script>
 firebase.initializeApp({apiKey:"AIzaSyAEWW00DLoHW7nacl6I0dPUdAiAimH5PXk",authDomain:"estacionamento-facil-d8b51.firebaseapp.com",projectId:"estacionamento-facil-d8b51",storageBucket:"estacionamento-facil-d8b51.firebasestorage.app",messagingSenderId:"725548088340",appId:"1:725548088340:android:6a22b2170c731298fdbb01"});
 const db=firebase.firestore();
@@ -43,6 +48,20 @@ function calcular(entrada,agora,p,mensalista){
  return{valor,min,detalhe:det};
 }
 let ticket=null;
+function qrTicket(){
+ // QR com o codigo da permanencia (ticketId): o dono/colaborador
+ // escaneia na saida e da baixa direto no app.
+ try{
+  const seguro=String(id).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+  const qr=qrcode(0,"M");qr.addData(id);qr.make();
+  return '<div class="qr-titulo">Mostre este QR Code na saída</div>'
+   +'<div class="qr">'+qr.createSvgTag({cellSize:8,margin:8,scalable:true})+'</div>'
+   +'<p class="sub">O estacionamento escaneia e dá baixa na hora.</p>'
+   +'<p class="codigo">Código do ticket: '+seguro+'</p>';
+ }catch(e){
+  return '<p class="codigo">Código do ticket: '+String(id).replace(/[<>&]/g,'')+'</p>';
+ }
+}
 function render(){
  if(!ticket)return;
  const entrada=ticket.entradaEm.toDate();
@@ -60,7 +79,8 @@ function render(){
   +(saiu?'<div class="linha"><span>Saída</span><b>'+dataHora(fim)+'</b></div>':"")
   +'<div class="linha"><span>Tempo '+(saiu?"total":"estacionado")+'</span><b>'+tempo(r.min)+'</b></div>'
   +'<div class="valor">'+moeda(valor)+'</div>'
-  +'<p class="sub">'+(saiu?(ticket.detalheCalculo||r.detalhe):r.detalhe+"<br>Valor atualizando a cada minuto.")+'</p>';
+  +'<p class="sub">'+(saiu?(ticket.detalheCalculo||r.detalhe):r.detalhe+"<br>Valor atualizando a cada minuto.")+'</p>'
+  +(saiu?"":qrTicket());
 }
 if(!id){el.innerHTML='<p class="sub">Link incompleto. Peça o ticket de novo no estacionamento.</p>'}
 else{
